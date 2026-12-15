@@ -13,6 +13,7 @@ enum ActiveSheet: Identifiable {
     case pull
     case push(local: String)
     case login
+    case guestTask(GuestTask)
 
     var id: String {
         switch self {
@@ -21,6 +22,7 @@ enum ActiveSheet: Identifiable {
         case .pull: "pull"
         case let .push(l): "push-\(l)"
         case .login: "login"
+        case let .guestTask(task): "guest-\(task.id)"
         }
     }
 }
@@ -131,6 +133,7 @@ struct ContentView: View {
             case .pull: PullImageSheet()
             case let .push(local): PushSheet(localName: local)
             case .login: LoginSheet()
+            case let .guestTask(task): GuestTaskSheet(task: task)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showLogin)) { _ in sheet = .login }

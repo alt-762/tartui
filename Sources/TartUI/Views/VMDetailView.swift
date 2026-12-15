@@ -54,6 +54,12 @@ struct VMDetailView: View {
                 }
             }
 
+            if vm.isRunning {
+                Section("Screen") {
+                    VMPreviewView(vmName: vm.name, headless: store.isHeadless(vm.name))
+                }
+            }
+
             Section {
                 Toggle("Allow suspend", isOn: $runOptions.suspendable)
                     .help("Runs with --suspendable so the VM can be suspended and resumed later. tart turns off audio for this, and closing the VM window suspends it instead of shutting it down.")
@@ -79,6 +85,12 @@ struct VMDetailView: View {
                 }
             }
             .disabled(vm.isRunning || vm.isSuspended)
+
+            proxySection
+
+            if vm.isRunning {
+                clipboardSection
+            }
 
             Section("Hardware") {
                 Stepper("CPU cores: \(cpu)", value: $cpu, in: 1...ProcessInfo.processInfo.activeProcessorCount)
@@ -147,6 +159,93 @@ struct VMDetailView: View {
         .task(id: "\(vm.name)-\(vm.state)") {
             ip = nil
             if vm.isRunning { ip = await store.ip(for: vm.name) }
+        }
+    }
+
+    // MARK: - Proxy (VPN-friendly internet)
+
+    @ViewBuilder
+    private var proxySection: some View {
+        let status = store.hostProxy.status(for: vm.name)
+        Section {
+            Toggle("Share this Mac's internet through a proxy", isOn: $runOptions.hostProxy)
+                .help("Runs an HTTP and SOCKS5 proxy on the VM's gateway. Use it when a VPN on this Mac (Mullvad, IVPN...) leaves the VM without internet.")
+            if runOptions.hostProxy && vm.isRunning {
+                switch status {
+                case let .ready(endpoint)?, let .starting(endpoint)?:
+                    LabeledContent("Proxy (HTTP and SOCKS5)") {
+                        HStack {
+                            Text("\(endpoint.gateway):\(endpoint.port)").monospaced().textSelection(.enabled)
+                            if case .starting = status { ProgressView().controlSize(.small) }
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(endpoint.url, forType: .string)
+                            }
+                        }
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Remove from Guest…") {
+                            sheet = .guestTask(.removeProxy(vm: vm.name, os: store.guestOS(for: vm)))
+                        }
+                        Button("Set Up in Guest…") {
+                            sheet = .guestTask(.configureProxy(vm: vm.name, os: store.guestOS(for: vm), endpoint: endpoint))
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .disabled(store.guestOS(for: vm) == .unknown)
+                case .waitingForIP?, nil:
+                    LabeledContent("Proxy") {
+                        HStack { ProgressView().controlSize(.small); Text("Waiting for the VM's IP address…").foregroundStyle(.secondary) }
+                    }
+                case let .noGateway(ip)?:
+                    LabeledContent("Proxy", value: "No host network found for \(ip). Is the VM using bridged networking?")
+                        .foregroundStyle(.secondary)
+                case let .failed(message)?:
+                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            Text("Internet through a VPN")
+        } footer: {
+            if runOptions.hostProxy {
+                Text(proxyFooter)
+            }
+        }
+    }
+
+    private var proxyFooter: String {
+        var text = "Apps in the VM that use the proxy go out through this Mac, VPN included. Click Set Up in Guest to point the VM's system and command-line proxy settings at it."
+        if runOptions.softnet {
+            text += " Softnet isolation still applies: through the proxy the VM can reach internet addresses"
+            text += runOptions.softnetAllow.isEmpty ? " only," : " and its allowed networks only,"
+            text += " not your LAN, other VMs or services on this Mac."
+        } else {
+            text += " The proxy never connects to services listening only on this Mac's loopback."
+        }
+        text += " If the VM can't reach the proxy, turn on Local Network Sharing (Mullvad) or Allow LAN Traffic (IVPN)."
+        return text
+    }
+
+    // MARK: - Clipboard
+
+    @ViewBuilder
+    private var clipboardSection: some View {
+        let os = store.guestOS(for: vm)
+        Section {
+            LabeledContent("Clipboard sharing") {
+                Button("Set Up in Guest…") {
+                    sheet = .guestTask(.installClipboardAgent(vm: vm.name, os: os, proxy: store.hostProxy.status(for: vm.name)?.endpoint))
+                }
+                .disabled(os == .unknown)
+            }
+        } footer: {
+            switch os {
+            case .linux:
+                Text("tart shares the clipboard over a SPICE agent channel. Linux guests need spice-vdagent and a desktop session; this installs it.")
+            default:
+                Text("tart shares the clipboard over a SPICE agent channel. macOS guests need tart-guest-agent running in the logged-in session; this installs and starts it (your Mac downloads it, so the VM needs no internet).")
+            }
         }
     }
 

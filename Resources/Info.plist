@@ -14,5 +14,6 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>TartUI connects to your virtual machines over SSH to set up clipboard sharing and proxy settings, and runs a proxy on their network so they can use your Mac's internet connection.</string>
 </dict>
 </plist>

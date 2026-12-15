@@ -6,6 +6,9 @@ struct TartUIApp: App {
     @State private var store = VMStore()
 
     init() {
+        // Writing to a pipe whose reader already exited (e.g. ssh failing before it
+        // reads its input) raises SIGPIPE, which would kill the app. Get EPIPE instead.
+        signal(SIGPIPE, SIG_IGN)
         // When launched via `swift run` there is no bundle, so make sure we get a Dock icon and focus.
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
