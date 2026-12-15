@@ -11,6 +11,9 @@ A native macOS app (SwiftUI) for [Tart](https://github.com/cirruslabs/tart) virt
 | Run | Start (with headless, recovery, shared folder, Softnet isolation with allowed networks and exposed ports), stop, suspend, see IP, copy SSH command | `tart run`, `tart stop`, `tart suspend`, `tart ip` |
 | Clone | Clone any local VM or cached image into a new VM | `tart clone` |
 | Settings | CPU, memory, disk size, display | `tart get --format json`, `tart set` |
+| Preview | Live thumbnail of a running VM's screen on its page; click it to bring the VM window forward | ScreenCaptureKit (no tart command) |
+| Clipboard | One-click setup of the guest agent that tart's clipboard sharing needs | SSH into the guest |
+| VPN | Internet for VMs when a VPN (Mullvad, IVPN...) blocks their NAT traffic, keeping Softnet isolation | built-in proxy on the VM's gateway |
 | Images | List cached OCI images, pull, push, delete, registry login, prune cache | `tart pull`, `tart push`, `tart delete`, `tart login`, `tart prune` |
 | Activity | Live progress log for creates, clones, pulls and pushes, with cancel | streamed stdout/stderr |
 
@@ -49,6 +52,60 @@ Design choices:
 - **Run options are remembered per VM** (Softnet, allowed networks, exposed ports, shared folder, headless, recovery) and reused by Start in the sidebar menu too.
 - **Long jobs stream.** Pull, push, create and clone print progress; `ProcessRunner.stream` splits on `\n` and `\r` so progress bars show up line by line in Activity.
 - **Polling** keeps the list in sync with VMs started or stopped from the terminal or CI.
+
+## Clipboard, VPNs and the preview
+
+### Clipboard sharing
+
+tart turns clipboard sharing on for every VM (a SPICE agent port, unless
+`--no-clipboard` is passed), but nothing happens until an agent runs **inside
+the guest**:
+
+- **macOS guests:** [tart-guest-agent](https://github.com/openai/tart-guest-agent) (`--run-agent`) in the logged-in user's session.
+- **Linux guests:** `spice-vdagent`, in a desktop session.
+
+On a running VM's page, **Clipboard sharing → Set Up in Guest…** asks for the
+guest's SSH login (Cirrus Labs images: `admin`/`admin`; Remote Login must be on)
+and installs the agent. For macOS guests your Mac downloads the agent and copies
+it in, so the VM needs no internet. If the image already has a LaunchAgent for it,
+that one is reused (and repaired if its binary is missing), so two agents never
+compete for the port.
+
+### VMs behind a VPN
+
+With a VPN such as Mullvad or IVPN connected, the VPN's firewall drops the
+NATed traffic coming from the vmnet bridge, so VMs (Softnet ones included) get
+no internet. Connections the Mac makes itself go through the tunnel as usual.
+
+Turn on **Internet through a VPN → Share this Mac's internet through a proxy**
+for the VM. TartUI then runs an HTTP + SOCKS5 proxy (port 3128 by default,
+changeable in Settings) bound to the VM's gateway, the host side of its vmnet
+bridge. Softnet always lets a VM reach its gateway, so this works without
+loosening Softnet's rules. **Set Up in Guest…** points the guest's system proxy
+(networksetup on macOS; GNOME, `/etc/environment`, apt and dnf on Linux) and its
+shell `http(s)_proxy` variables at it. **Remove from Guest…** undoes that.
+
+Isolation is kept. The proxy resolves names on the host, then checks every
+address against the VM's policy before connecting:
+
+- Softnet VMs reach globally routable addresses plus their `--net-softnet-allow`
+  CIDRs only. Not the LAN, not other VMs, not the Mac's own services. That is the same as Softnet's own rules.
+- Other VMs reach anything except the Mac's loopback.
+- Only clients inside the bridge's subnet are served, and the listener is bound
+  to the bridge address, never `0.0.0.0`.
+
+If the VM can't reach the proxy at all, turn on *Local Network Sharing*
+(Mullvad) or *Allow LAN traffic* (IVPN). macOS may also ask once whether TartUI
+may accept incoming connections.
+
+### Screen preview
+
+A running VM's page shows a thumbnail of its tart window, captured with
+ScreenCaptureKit. To keep it light it takes one small still (at most 960 px wide)
+per second while TartUI is frontmost, one every 3 s otherwise, and none while the
+page is closed or TartUI's window is hidden. It needs Screen Recording permission,
+which TartUI asks for only when you click **Allow…**. Turn it off in Settings or
+from the preview's context menu.
 
 ## Requirements
 

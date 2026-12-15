@@ -178,6 +178,11 @@ public struct RunOptions: Hashable, Sendable, Codable {
     /// Costs audio (tart disables devices that can't be snapshotted), and closing
     /// the VM window then suspends instead of stopping.
     public var suspendable = true
+    /// Share the host's internet with the VM through TartUI's proxy on the VM's
+    /// gateway (see `HostProxyServer`). For VPNs (Mullvad, IVPN...) whose firewall
+    /// blocks the VM's NATed traffic. Host-side only: not a tart argument, so it can
+    /// change while the VM runs.
+    public var hostProxy = false
 
     public init() {}
 
@@ -195,7 +200,7 @@ public struct RunOptions: Hashable, Sendable, Codable {
     // Lenient decoding so options saved by an older build (or with fields added
     // later) still load instead of silently resetting to defaults.
     enum CodingKeys: String, CodingKey {
-        case noGraphics, recovery, sharedDirectories, bridgedInterface, softnet, softnetAllow, softnetExpose, suspendable
+        case noGraphics, recovery, sharedDirectories, bridgedInterface, softnet, softnetAllow, softnetExpose, suspendable, hostProxy
     }
 
     public init(from decoder: Decoder) throws {
@@ -208,6 +213,7 @@ public struct RunOptions: Hashable, Sendable, Codable {
         softnetAllow = (try? c.decode([String].self, forKey: .softnetAllow)) ?? []
         softnetExpose = (try? c.decode([String].self, forKey: .softnetExpose)) ?? []
         suspendable = (try? c.decode(Bool.self, forKey: .suspendable)) ?? true
+        hostProxy = (try? c.decode(Bool.self, forKey: .hostProxy)) ?? false
     }
 }
 

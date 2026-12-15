@@ -1,0 +1,25 @@
+name: CI
+
+# Builds the app and runs the TartKit tests on every push and pull request,
+# so changes to macOS-only code (SwiftUI, Network.framework, ScreenCaptureKit)
+# are compiled before a release tag is cut.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show toolchain
+        run: swift --version
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test

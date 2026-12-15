@@ -56,6 +56,10 @@ final class VMStore {
     /// Set when a Softnet start needs the user to approve the admin prompt.
     var pendingSoftnetSetup: PendingSoftnetSetup?
     private let runOptionsStore = RunOptionsStore()
+    /// TartUI's proxy for VMs with "Share host internet through a proxy" on.
+    let hostProxy = HostProxyController()
+    @ObservationIgnored private var proxyReconcileRunning = false
+    @ObservationIgnored private var proxyReconcileAgain = false
 
     /// `tart run` processes started by this app, keyed by VM name.
     private var runProcesses: [String: Process] = [:]
@@ -123,6 +127,44 @@ final class VMStore {
             return
         }
         await lookUpMissingOS(using: cli)
+        await reconcileHostProxy()
+    }
+
+    /// Starts/stops proxy servers to match the running VMs that want one. Runs one
+    /// pass at a time; a request during a pass schedules one more pass after it.
+    func reconcileHostProxy() async {
+        guard !proxyReconcileRunning else {
+            proxyReconcileAgain = true
+            return
+        }
+        proxyReconcileRunning = true
+        defer { proxyReconcileRunning = false }
+        repeat {
+            proxyReconcileAgain = false
+            var wanted: [String: RunOptions] = [:]
+            for vm in localVMs where vm.isRunning {
+                var options = runOptionsStore.options(for: vm.name)
+                guard options.hostProxy else { continue }
+                // Isolation follows what the VM is actually running with.
+                if let launched = launchedOptions[vm.name] {
+                    options.softnet = launched.softnet
+                    options.softnetAllow = launched.softnetAllow
+                }
+                wanted[vm.name] = options
+            }
+            await hostProxy.reconcile(wanted: wanted) { [cli] name in try? await cli?.ip(name) }
+        } while proxyReconcileAgain
+    }
+
+    /// Whether a running VM has no window (`--no-graphics`), as far as the app knows.
+    func isHeadless(_ name: String) -> Bool {
+        (launchedOptions[name] ?? runOptionsStore.options(for: name)).noGraphics
+    }
+
+    /// PID of the `tart run` process for a VM this app started, if any.
+    func runProcessID(for name: String) -> pid_t? {
+        guard let process = runProcesses[name], process.isRunning else { return nil }
+        return process.processIdentifier
     }
 
     /// The guest OS of a VM or image, from `tart list` when it reports it,
@@ -166,7 +208,12 @@ final class VMStore {
     }
 
     func saveRunOptions(_ options: RunOptions, for name: String) {
+        let previous = runOptionsStore.options(for: name)
         runOptionsStore.save(options, for: name)
+        // The proxy is host-side, so it follows the toggle (and the allow list) at once.
+        if previous.hostProxy != options.hostProxy || previous.softnetAllow != options.softnetAllow {
+            Task { await reconcileHostProxy() }
+        }
     }
 
     /// Starts a VM with the given options, or with its saved options when nil.

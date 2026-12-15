@@ -22,6 +22,12 @@ public enum ProcessError: LocalizedError, Sendable {
     }
 }
 
+/// What a streamed process reads on stdin.
+public enum ProcessInput: Sendable {
+    case data(Data)
+    case file(URL)
+}
+
 /// Thin async wrapper around Foundation.Process.
 public enum ProcessRunner {
 
@@ -81,7 +87,8 @@ public enum ProcessRunner {
     public static func stream(
         _ executable: URL,
         arguments: [String],
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil,
+        stdin: ProcessInput? = nil
     ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let process = Process()
@@ -118,10 +125,35 @@ public enum ProcessRunner {
                 if process.isRunning { process.terminate() }
             }
 
+            var inPipe: Pipe?
+            switch stdin {
+            case .none:
+                process.standardInput = FileHandle.nullDevice
+            case let .file(url):
+                do {
+                    process.standardInput = try FileHandle(forReadingFrom: url)
+                } catch {
+                    continuation.finish(throwing: ProcessError.launchFailed(error.localizedDescription))
+                    return
+                }
+            case .data:
+                let pipe = Pipe()
+                process.standardInput = pipe
+                inPipe = pipe
+            }
+
             do {
                 try process.run()
             } catch {
                 continuation.finish(throwing: ProcessError.launchFailed(error.localizedDescription))
+                return
+            }
+            if let inPipe, case let .data(data) = stdin {
+                // Write off the caller's thread: a large input would block until the child reads it.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    try? inPipe.fileHandleForWriting.write(contentsOf: data)
+                    try? inPipe.fileHandleForWriting.close()
+                }
             }
         }
     }
