@@ -81,9 +81,20 @@ Turn on **Internet through a VPN → Share this Mac's internet through a proxy**
 for the VM. TartUI then runs an HTTP + SOCKS5 proxy (port 3128 by default,
 changeable in Settings) bound to the VM's gateway, the host side of its vmnet
 bridge. Softnet always lets a VM reach its gateway, so this works without
-loosening Softnet's rules. **Set Up in Guest…** points the guest's system proxy
-(networksetup on macOS; GNOME, `/etc/environment`, apt and dnf on Linux) and its
-shell `http(s)_proxy` variables at it. **Remove from Guest…** undoes that.
+loosening Softnet's rules. Then, on the VM's page:
+
+- **Route All Traffic…** installs [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)
+  in the guest as a service (systemd on Linux, a LaunchDaemon on macOS). Your Mac
+  downloads it and copies it in over SSH. It sends every app's TCP traffic into the
+  proxy through a virtual network interface, so apps that ignore proxy settings work
+  too. Its routes (`0.0.0.0/1`, `128.0.0.0/1`) are more specific than the default
+  route, and the gateway is looked up each time the service starts. UDP isn't carried
+  (QUIC falls back to TCP), and DNS keeps using the VM's gateway. While the tunnel is
+  installed the VM has internet only while the proxy is on.
+- **Proxy Settings Only…** sets the guest's system proxy (networksetup on macOS;
+  GNOME, `/etc/environment`, apt and dnf on Linux) and its shell `http(s)_proxy`
+  variables instead. Most apps follow these, but not all.
+- **Remove from Guest…** undoes either one.
 
 Isolation is kept. The proxy resolves names on the host, then checks every
 address against the VM's policy before connecting:
@@ -97,6 +108,13 @@ address against the VM's policy before connecting:
 If the VM can't reach the proxy at all, turn on *Local Network Sharing*
 (Mullvad) or *Allow LAN traffic* (IVPN). macOS may also ask once whether TartUI
 may accept incoming connections.
+
+### Microphone prompt
+
+TartUI itself never uses the microphone, and the preview captures images only. The
+prompt comes from tart: a VM started with **Allow suspend** off gets the Mac's
+microphone as its audio input, and macOS asks the app that launched tart. Turn on
+**Disable audio** in the VM's Run options (`--no-audio`) to stop it.
 
 ### Screen preview
 

@@ -183,6 +183,10 @@ public struct RunOptions: Hashable, Sendable, Codable {
     /// blocks the VM's NATed traffic. Host-side only: not a tart argument, so it can
     /// change while the VM runs.
     public var hostProxy = false
+    /// Start with `--no-audio`. tart otherwise connects the VM's audio input to the
+    /// Mac's microphone (when not `suspendable`), and macOS then asks TartUI, the app
+    /// that launched tart, for microphone access.
+    public var noAudio = false
 
     public init() {}
 
@@ -200,7 +204,7 @@ public struct RunOptions: Hashable, Sendable, Codable {
     // Lenient decoding so options saved by an older build (or with fields added
     // later) still load instead of silently resetting to defaults.
     enum CodingKeys: String, CodingKey {
-        case noGraphics, recovery, sharedDirectories, bridgedInterface, softnet, softnetAllow, softnetExpose, suspendable, hostProxy
+        case noGraphics, recovery, sharedDirectories, bridgedInterface, softnet, softnetAllow, softnetExpose, suspendable, hostProxy, noAudio
     }
 
     public init(from decoder: Decoder) throws {
@@ -214,6 +218,7 @@ public struct RunOptions: Hashable, Sendable, Codable {
         softnetExpose = (try? c.decode([String].self, forKey: .softnetExpose)) ?? []
         suspendable = (try? c.decode(Bool.self, forKey: .suspendable)) ?? true
         hostProxy = (try? c.decode(Bool.self, forKey: .hostProxy)) ?? false
+        noAudio = (try? c.decode(Bool.self, forKey: .noAudio)) ?? false
     }
 }
 

@@ -50,6 +50,16 @@ final class LaunchTests: XCTestCase {
                        ["run", "vm", "--suspendable", "--recovery", "--net-bridged", "en0"])
     }
 
+    func testNoAudio() {
+        let cli = TartCLI(binary: URL(fileURLWithPath: "/usr/bin/true"))
+        var opts = RunOptions()
+        opts.suspendable = false
+        opts.noAudio = true
+        XCTAssertEqual(cli.runArguments(name: "vm", options: opts), ["run", "vm", "--no-audio"])
+        // Options saved before the field existed keep audio on.
+        XCTAssertFalse(try JSONDecoder().decode(RunOptions.self, from: Data("{}".utf8)).noAudio)
+    }
+
     func testSoftnetWithoutExtras() {
         let cli = TartCLI(binary: URL(fileURLWithPath: "/usr/bin/true"))
         var opts = RunOptions()

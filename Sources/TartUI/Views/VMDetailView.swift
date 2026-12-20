@@ -65,6 +65,8 @@ struct VMDetailView: View {
                     .help("Runs with --suspendable so the VM can be suspended and resumed later. tart turns off audio for this, and closing the VM window suspends it instead of shutting it down.")
                 Toggle("Headless (no graphics window)", isOn: $runOptions.noGraphics)
                 Toggle("Boot into recovery", isOn: $runOptions.recovery)
+                Toggle("Disable audio", isOn: $runOptions.noAudio)
+                    .help("Runs with --no-audio. Without it, a VM started with \"Allow suspend\" off gets your Mac's microphone as its audio input, so macOS asks TartUI for microphone access.")
                 HStack {
                     TextField("Shared folder (name:/path[:ro])", text: $sharedDir)
                     Button("Choose…", action: chooseSharedFolder)
@@ -188,10 +190,15 @@ struct VMDetailView: View {
                         Button("Remove from Guest…") {
                             sheet = .guestTask(.removeProxy(vm: vm.name, os: store.guestOS(for: vm)))
                         }
-                        Button("Set Up in Guest…") {
+                        Button("Proxy Settings Only…") {
                             sheet = .guestTask(.configureProxy(vm: vm.name, os: store.guestOS(for: vm), endpoint: endpoint))
                         }
+                        .help("Set the VM's system and command-line proxy settings. Apps that ignore proxy settings won't work.")
+                        Button("Route All Traffic…") {
+                            sheet = .guestTask(.routeAllTraffic(vm: vm.name, os: store.guestOS(for: vm), endpoint: endpoint))
+                        }
                         .buttonStyle(.borderedProminent)
+                        .help("Install a small tunnel in the VM that sends every app's traffic through the proxy.")
                     }
                     .disabled(store.guestOS(for: vm) == .unknown)
                 case .waitingForIP?, nil:
@@ -215,7 +222,7 @@ struct VMDetailView: View {
     }
 
     private var proxyFooter: String {
-        var text = "Apps in the VM that use the proxy go out through this Mac, VPN included. Click Set Up in Guest to point the VM's system and command-line proxy settings at it."
+        var text = "Traffic sent to the proxy goes out through this Mac, VPN included. Route All Traffic installs a tunnel in the VM so every app uses it; Proxy Settings Only sets the VM's proxy settings, which most but not all apps follow."
         if runOptions.softnet {
             text += " Softnet isolation still applies: through the proxy the VM can reach internet addresses"
             text += runOptions.softnetAllow.isEmpty ? " only," : " and its allowed networks only,"

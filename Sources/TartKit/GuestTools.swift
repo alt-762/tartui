@@ -143,6 +143,199 @@ public enum GuestScripts {
         """
     }
 
+    // MARK: Route all traffic (tunnel)
+
+    /// Where `GuestSSH.upload` puts the hev-socks5-tunnel binary before a tunnel script runs.
+    public static let tunnelBinaryGuestPath = "/tmp/tartui-tunnel.bin"
+    public static let tunnelLabel = "dev.tartui.tunnel"
+    static let tunnelAddress = "198.18.0.1"
+
+    /// The tunnel's YAML config, written by the start script at each start. `$GW` and
+    /// `$PORT` are shell variables there: the gateway is looked up at start, since a
+    /// VM's gateway (TartUI's proxy address) can change between launches.
+    static func tunnelConfig(device: String, upScript: String) -> String {
+        """
+        tunnel:
+          name: \(device)
+          mtu: 8500
+          ipv4: \(tunnelAddress)
+          post-up-script: \(upScript)
+        socks5:
+          address: $GW
+          port: $PORT
+          udp: 'udp'
+        misc:
+          log-file: stderr
+          log-level: warn
+        """
+    }
+
+    /// Checks the internet through the tunnel and reports, without failing the script.
+    static let tunnelCheck = """
+    sleep 3
+    if command -v curl >/dev/null 2>&1; then
+      if curl -sS -m 15 -o /dev/null https://example.com 2>/dev/null; then
+        say "All traffic now goes through your Mac. Internet works (https://example.com answered)."
+      else
+        say "The tunnel is running, but https://example.com didn't answer. Is \\"Share this Mac's internet through a proxy\\" still on for this VM?"
+      fi
+    else
+      say "The tunnel is running. All traffic now goes through your Mac."
+    fi
+    """
+
+    /// Installs hev-socks5-tunnel as a systemd service that sends all of the VM's IPv4
+    /// traffic, except its own subnet (gateway, DNS), into TartUI's SOCKS5 proxy.
+    /// Routes are 0.0.0.0/1 + 128.0.0.0/1 on the tunnel, more specific than the default
+    /// route, so removing the tunnel restores normal networking by itself.
+    public static func linuxInstallTunnel(port: UInt16) -> String {
+        prelude + """
+        command -v systemctl >/dev/null 2>&1 || { say "This needs systemd, which this VM doesn't use."; exit 1; }
+        command -v ip >/dev/null 2>&1 || { say "This needs the ip command (iproute2)."; exit 1; }
+        say "Installing the tunnel (hev-socks5-tunnel)"
+        as_root mkdir -p /usr/local/bin /usr/local/libexec
+        as_root install -m 0755 \(tunnelBinaryGuestPath) /usr/local/bin/tartui-tunnel
+        rm -f \(tunnelBinaryGuestPath)
+
+        root_write /usr/local/libexec/tartui-tunnel-up <<'UP_EOF'
+        #!/bin/sh
+        # Called by the tunnel with its device name once it's up.
+        ip route replace 0.0.0.0/1 dev "$1"
+        ip route replace 128.0.0.0/1 dev "$1"
+        UP_EOF
+
+        root_write /usr/local/libexec/tartui-tunnel-start <<'START_EOF'
+        #!/bin/sh
+        # Started by systemd: find the gateway (where TartUI's proxy listens), then run the tunnel.
+        PORT=\(port)
+        while :; do
+          GW=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
+          [ -n "$GW" ] && break
+          sleep 1
+        done
+        mkdir -p /run/tartui
+        cat > /run/tartui/tunnel.yml <<EOF
+        \(tunnelConfig(device: "tartui0", upScript: "/usr/local/libexec/tartui-tunnel-up"))
+        EOF
+        exec /usr/local/bin/tartui-tunnel /run/tartui/tunnel.yml
+        START_EOF
+        as_root chmod 0755 /usr/local/libexec/tartui-tunnel-up /usr/local/libexec/tartui-tunnel-start
+
+        root_write /etc/systemd/system/tartui-tunnel.service <<'UNIT_EOF'
+        [Unit]
+        Description=TartUI: send all traffic through the host's proxy
+        Wants=network-online.target
+        After=network-online.target
+
+        [Service]
+        ExecStart=/bin/sh /usr/local/libexec/tartui-tunnel-start
+        Restart=always
+        RestartSec=2
+
+        [Install]
+        WantedBy=multi-user.target
+        UNIT_EOF
+        as_root systemctl daemon-reload
+        as_root systemctl enable tartui-tunnel.service
+        as_root systemctl restart tartui-tunnel.service
+        sleep 1
+        as_root systemctl is-active --quiet tartui-tunnel.service || { say "The tunnel didn't start. See: journalctl -u tartui-tunnel"; exit 1; }
+        \(tunnelCheck)
+        """
+    }
+
+    public static func linuxRemoveTunnel() -> String {
+        prelude + """
+        if [ -f /etc/systemd/system/tartui-tunnel.service ]; then
+          as_root systemctl disable --now tartui-tunnel.service 2>/dev/null || true
+          as_root rm -f /etc/systemd/system/tartui-tunnel.service
+          as_root systemctl daemon-reload 2>/dev/null || true
+          say "Tunnel removed: traffic goes out directly again."
+        fi
+        as_root rm -f /usr/local/bin/tartui-tunnel /usr/local/libexec/tartui-tunnel-up /usr/local/libexec/tartui-tunnel-start
+        """
+    }
+
+    /// Installs hev-socks5-tunnel as a LaunchDaemon on a macOS guest (device utun99).
+    public static func macOSInstallTunnel(port: UInt16) -> String {
+        let plist = "/Library/LaunchDaemons/\(tunnelLabel).plist"
+        return prelude + """
+        say "Installing the tunnel (hev-socks5-tunnel)"
+        as_root mkdir -p /usr/local/bin /usr/local/libexec
+        as_root install -m 0755 \(tunnelBinaryGuestPath) /usr/local/bin/tartui-tunnel
+        as_root xattr -d com.apple.quarantine /usr/local/bin/tartui-tunnel 2>/dev/null || true
+        rm -f \(tunnelBinaryGuestPath)
+
+        root_write /usr/local/libexec/tartui-tunnel-up <<'UP_EOF'
+        #!/bin/sh
+        # Called by the tunnel with its device name once it's up.
+        /sbin/route -q -n delete -net 0.0.0.0/1 >/dev/null 2>&1
+        /sbin/route -q -n delete -net 128.0.0.0/1 >/dev/null 2>&1
+        /sbin/route -q -n add -net 0.0.0.0/1 -interface "$1"
+        /sbin/route -q -n add -net 128.0.0.0/1 -interface "$1"
+        UP_EOF
+
+        root_write /usr/local/libexec/tartui-tunnel-start <<'START_EOF'
+        #!/bin/sh
+        # Started by launchd: find the gateway (where TartUI's proxy listens), then run the tunnel.
+        PORT=\(port)
+        while :; do
+          GW=$(/usr/sbin/netstat -rn -f inet 2>/dev/null | awk '$1 == "default" && $2 ~ /^[0-9.]+$/ { print $2; exit }')
+          [ -n "$GW" ] && break
+          sleep 1
+        done
+        mkdir -p /var/run/tartui
+        cat > /var/run/tartui/tunnel.yml <<EOF
+        \(tunnelConfig(device: "utun99", upScript: "/usr/local/libexec/tartui-tunnel-up"))
+        EOF
+        exec /usr/local/bin/tartui-tunnel /var/run/tartui/tunnel.yml
+        START_EOF
+        as_root chmod 0755 /usr/local/libexec/tartui-tunnel-up /usr/local/libexec/tartui-tunnel-start
+
+        root_write \(plist) <<'PLIST_EOF'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(tunnelLabel)</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>/bin/sh</string>
+                <string>/usr/local/libexec/tartui-tunnel-start</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+            <key>KeepAlive</key>
+            <true/>
+            <key>StandardErrorPath</key>
+            <string>/var/log/tartui-tunnel.log</string>
+        </dict>
+        </plist>
+        PLIST_EOF
+        as_root chown root:wheel \(plist)
+        as_root chmod 0644 \(plist)
+        as_root launchctl bootout system/\(tunnelLabel) 2>/dev/null || true
+        as_root launchctl bootstrap system \(plist)
+        sleep 2
+        as_root launchctl print system/\(tunnelLabel) 2>/dev/null | grep -q 'state = running' \\
+          || { say "The tunnel didn't start. See /var/log/tartui-tunnel.log in the VM."; exit 1; }
+        \(tunnelCheck)
+        """
+    }
+
+    public static func macOSRemoveTunnel() -> String {
+        let plist = "/Library/LaunchDaemons/\(tunnelLabel).plist"
+        return prelude + """
+        if [ -f \(plist) ]; then
+          as_root launchctl bootout system/\(tunnelLabel) 2>/dev/null || true
+          as_root rm -f \(plist)
+          say "Tunnel removed: traffic goes out directly again."
+        fi
+        as_root rm -f /usr/local/bin/tartui-tunnel /usr/local/libexec/tartui-tunnel-up /usr/local/libexec/tartui-tunnel-start
+        """
+    }
+
     // MARK: Proxy
 
     static let markerBegin = "# >>> TartUI proxy >>>"

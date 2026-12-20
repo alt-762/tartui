@@ -12,6 +12,10 @@ final class GuestToolsTests: XCTestCase {
             "macOSRemoveProxy": GuestScripts.macOSRemoveProxy(),
             "linuxConfigureProxy": GuestScripts.linuxConfigureProxy(gateway: "10.0.0.1", port: 3128),
             "linuxRemoveProxy": GuestScripts.linuxRemoveProxy(),
+            "linuxInstallTunnel": GuestScripts.linuxInstallTunnel(port: 3128),
+            "linuxRemoveTunnel": GuestScripts.linuxRemoveTunnel(),
+            "macOSInstallTunnel": GuestScripts.macOSInstallTunnel(port: 3128),
+            "macOSRemoveTunnel": GuestScripts.macOSRemoveTunnel(),
         ]
         for (name, script) in scripts {
             let result = try syncRun("/bin/sh", ["-n"], stdin: script)
@@ -22,11 +26,25 @@ final class GuestToolsTests: XCTestCase {
     func testHeredocTerminatorsStartAtColumnZero() {
         for script in [GuestScripts.macOSInstallClipboardAgent(),
                        GuestScripts.linuxConfigureProxy(gateway: "10.0.0.1", port: 3128),
-                       GuestScripts.macOSConfigureProxy(gateway: "10.0.0.1", port: 3128)] {
+                       GuestScripts.macOSConfigureProxy(gateway: "10.0.0.1", port: 3128),
+                       GuestScripts.linuxInstallTunnel(port: 3128),
+                       GuestScripts.macOSInstallTunnel(port: 3128)] {
             let lines = script.components(separatedBy: "\n")
-            for marker in ["PLIST_EOF", "ENV_EOF", "SH_EOF", "APT_EOF", "PROFILE_EOF"] where script.contains("<<\(marker)") {
+            for marker in ["PLIST_EOF", "ENV_EOF", "SH_EOF", "APT_EOF", "PROFILE_EOF", "UP_EOF", "START_EOF", "UNIT_EOF", "EOF"]
+            where script.contains("<<\(marker)") || script.contains("<<'\(marker)'") {
                 XCTAssertTrue(lines.contains(marker), "\(marker) terminator must be alone at column 0")
             }
+        }
+    }
+
+    /// The scripts the tunnel service runs are written with quoted heredocs, so the
+    /// gateway is looked up when the service starts, not baked in at install time.
+    func testTunnelLooksUpGatewayAtStart() {
+        for script in [GuestScripts.linuxInstallTunnel(port: 4242), GuestScripts.macOSInstallTunnel(port: 4242)] {
+            XCTAssertTrue(script.contains("root_write /usr/local/libexec/tartui-tunnel-start <<'START_EOF'"))
+            XCTAssertTrue(script.contains("PORT=4242"))
+            XCTAssertTrue(script.contains("  address: $GW\n  port: $PORT"))
+            XCTAssertTrue(script.contains("0.0.0.0/1") && script.contains("128.0.0.0/1"))
         }
     }
 

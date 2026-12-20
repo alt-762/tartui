@@ -163,6 +163,7 @@ public struct TartCLI: Sendable {
         var args = ["run", name]
         if options.suspendable { args.append("--suspendable") }
         if options.noGraphics { args.append("--no-graphics") }
+        if options.noAudio { args.append("--no-audio") }
         if options.recovery { args.append("--recovery") }
         for dir in options.sharedDirectories { args += ["--dir", dir] }
         if options.softnet {
